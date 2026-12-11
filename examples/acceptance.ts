@@ -1,0 +1,26 @@
+import assert from "node:assert/strict";
+import { decodePack, encodePack } from "../src/container/pack.js";
+import { openDesk } from "../src/index/receipt-desk.js";
+import { closeBook } from "../src/balance/book.js";
+import { issue, verify } from "../src/dispatch/certificate.js";
+import { findEvidence } from "../src/dispatch/provenance.js";
+import { fixture, target, counter } from "../tests/fixtures.js";
+
+const records=fixture();
+const metering=encodePack(8,records);
+const unrelated=encodePack(21,[counter({site:"PARK-B"})]);
+const damaged=Buffer.from(metering);
+damaged[decodePack(metering).items[9].offset]^=1;
+const held=closeBook(openDesk([unrelated,damaged]),target);
+assert.equal(held.state,"held");
+assert.equal(held.blockers[0].meter,"M-OUT");
+assert.equal(held.blockers[0].minute,20);
+const clean=openDesk([metering,unrelated]);
+const proof=issue(clean,target);
+assert.equal(proof.issued,true);
+assert.deepEqual(proof.certificate.accounts,[{water:"rain",intake:20,discharge:5}]);
+const received=openDesk([unrelated,metering]);
+assert.deepEqual(verify(received,proof.certificate),{valid:true});
+assert.equal(findEvidence(received,proof.certificate,"counter").evidence.length,6);
+assert.deepEqual(verify(openDesk([damaged,unrelated]),proof.certificate),{valid:false,reason:"source-changed"});
+console.log(JSON.stringify({held:held.blockers,certificate:proof.certificate},null,2));
