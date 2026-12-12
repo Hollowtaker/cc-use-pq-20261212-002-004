@@ -5,7 +5,8 @@ import { accountTimeline } from "./balance/stocktake.js";
 import { eligibilityCalendar } from "./balance/calendar.js";
 import { retentionInventory } from "./index/retention.js";
 import { investigate } from "./dispatch/source-variance.js";
-import { closeBook } from "./balance/book.js";
+import { closeBook, carryoverReport } from "./balance/book.js";
+import { reviewCarryover } from "./balance/carryover.js";
 import { authorityBreaks, type Selection } from "./balance/permissions.js";
 import { issue, verify } from "./dispatch/certificate.js";
 import { compareBooks } from "./dispatch/comparison.js";
@@ -39,6 +40,8 @@ function boundaries(args: string[]) {
 export const HELP = [
   "inventory CAPSULE...",
   "ledger|timeline|issue SITE PERIOD PURPOSE CAPSULE...",
+  "carryover SITE PERIOD PURPOSE CAPSULE...",
+  "carryover-review SITE PERIOD PURPOSE PREVIOUS_CAPSULE... -- CURRENT_CAPSULE...",
   "permission-days|calendar SITE PERIOD PURPOSE START END CAPSULE...",
   "save SITE PERIOD PURPOSE OUTPUT CAPSULE...",
   "verify|prove CERTIFICATE CAPSULE...",
@@ -76,6 +79,21 @@ export async function cli(values: string[]) {
     const before = openDesk(await loadCapsules(args.slice(3, separator)));
     const after = openDesk(await loadCapsules(args.slice(separator + 1)));
     return command === "compare" ? compareBooks(before, after, target) : investigate(before, after, target);
+  }
+  if (command === "carryover-review") {
+    const target = selection(args);
+    const separator = args.indexOf("--", 3);
+    if (separator <= 3 || separator === args.length - 1 || args.slice(separator + 1).includes("--")) {
+      throw new RangeError("separate the previous and current capsule files using --");
+    }
+    const previous = openDesk(await loadCapsules(args.slice(3, separator)));
+    const current = openDesk(await loadCapsules(args.slice(separator + 1)));
+    return reviewCarryover(current, previous, target);
+  }
+  if (command === "carryover") {
+    const target = selection(args);
+    const desk = openDesk(await loadCapsules(args.slice(3)));
+    return carryoverReport(desk, target);
   }
   if (command === "permission-days" || command === "calendar") {
     const target = selection(args);

@@ -3,7 +3,6 @@ import { fingerprint, type Reference } from "../container/pack.js";
 import { closeBook, type BookReport, type WaterAccount } from "../balance/book.js";
 import type { Selection } from "../balance/permissions.js";
 import type { Desk } from "../index/receipt-desk.js";
-
 interface PackClaim {
   pack: number;
   digest: string;
@@ -40,6 +39,7 @@ function references(report: BookReport): Reference[] {
       interval.approval.forEach(add);
     }
   }
+  report.carryForward.forEach(edge => edge.references.forEach(add));
   return Array.from(unique.values()).sort((a, b) => a.pack - b.pack || a.entry - b.entry);
 }
 
@@ -62,8 +62,14 @@ function evidenceHash(record: Contract): string {
   return fingerprint(Buffer.from(canonical(record))).toString("hex");
 }
 
-function sitePacks(desk: Desk, selection: Selection): PackClaim[] {
+function sourcePackClaims(desk: Desk, selection: Selection): PackClaim[] {
+  const report = closeBook(desk, selection);
   const ids = new Set((desk.sites.get(selection.site)?.get(selection.period) ?? []).map(row => row.ref.pack));
+  for (const edge of report.carryForward) {
+    for (const ref of edge.references) {
+      ids.add(ref.pack);
+    }
+  }
   return Array.from(ids).sort((a, b) => a - b).map(pack => ({
     pack, digest: desk.capsules.get(pack)!.digest,
   }));
@@ -82,7 +88,7 @@ export function issue(desk: Desk, selection: Selection): Issuance {
     deficit: report.deficit!,
     tolerance: report.tolerance!,
     accounts: report.accounts,
-    sourcePacks: sitePacks(desk, selection),
+    sourcePacks: sourcePackClaims(desk, selection),
     evidence: references(report),
   };
   return { issued: true, certificate: { ...claim, hash: evidenceHash(claim) } };
@@ -195,7 +201,7 @@ export function verify(desk: Desk, unknown: unknown):
     }
     return { valid: false, reason: "bad-certificate" };
   }
-  if (canonical(sitePacks(desk, proof.target)) !== canonical(proof.sourcePacks)) {
+  if (canonical(sourcePackClaims(desk, proof.target)) !== canonical(proof.sourcePacks)) {
     return { valid: false, reason: "source-changed" };
   }
   const replay = issue(desk, proof.target);

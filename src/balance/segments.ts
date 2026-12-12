@@ -2,6 +2,7 @@ import type { Counter, Direction, PeriodStatement, Supply } from "../container/m
 import type { Reference } from "../container/pack.js";
 import { byKind, type Desk, type TypedItem } from "../index/receipt-desk.js";
 import { approve, calibrate, type Selection } from "./permissions.js";
+import { resolveBoundary, type CarryEdge, type EdgeResolution } from "./carryover.js";
 
 export type SegmentStatus =
   | "accepted" | "duplicate-conflict" | "different-register" | "counter-reversed"
@@ -95,6 +96,14 @@ export interface MeterCoverage {
   startMatched: boolean;
   endMatched: boolean;
   segments: Segment[];
+  startEdge: CarryEdge;
+  endEdge: CarryEdge;
+}
+
+function pivotEndpoint(resolution: EdgeResolution): Endpoint | null {
+  return resolution.status === "carried" && resolution.counter
+    ? { minute: resolution.minute, value: resolution.counter, refs: resolution.references, conflicted: false }
+    : null;
 }
 
 export function deriveSegments(desk: Desk, target: Selection, declaration: PeriodStatement): MeterCoverage[] {
@@ -114,12 +123,48 @@ export function deriveSegments(desk: Desk, target: Selection, declaration: Perio
   }
   return Array.from(groups.entries()).sort(([a], [b]) => a.localeCompare(b, "en")).map(([, group]) => {
     const endpoints = combineReadings(group);
+    const meter = endpoints[0].value.meter;
+    const direction = endpoints[0].value.direction;
+    const first = endpoints[0];
+    const last = endpoints.at(-1)!;
+    const register = first.conflicted ? null : first.value;
+    const startResolution = resolveBoundary(
+      desk, target, declaration, meter, direction, "start",
+      first.minute === declaration.start ? first : null,
+      register,
+    );
+    const endResolution = resolveBoundary(
+      desk, target, declaration, meter, direction, "end",
+      last.minute === declaration.end ? last : null,
+      register,
+    );
+    // Native readings keep their own intervals; a carried reading only pivots
+    // the boundary that the target period could not observe itself.
+    const points: Endpoint[] = endpoints.map(endpoint => ({ ...endpoint }));
+    const openingPivot = pivotEndpoint(startResolution);
+    const closingPivot = pivotEndpoint(endResolution);
+    if (openingPivot) {
+      points.unshift(openingPivot);
+    }
+    if (closingPivot) {
+      points.push(closingPivot);
+    }
+    const segments = points.slice(1).map((event, index) =>
+      evaluateSegment(points[index], event, approvals, calibrations));
+    const strip = (resolution: EdgeResolution): CarryEdge => {
+      const { counter: _counter, conflicted: _conflicted, ...edge } = resolution;
+      return edge;
+    };
     return {
-      meter: endpoints[0].value.meter,
-      direction: endpoints[0].value.direction,
-      startMatched: endpoints[0].minute === declaration.start,
-      endMatched: endpoints.at(-1)?.minute === declaration.end,
-      segments: endpoints.slice(1).map((event, i) => evaluateSegment(endpoints[i], event, approvals, calibrations)),
+      meter,
+      direction,
+      startMatched: startResolution.status === "native"
+        || (startResolution.status === "carried" && first.minute !== declaration.start),
+      endMatched: endResolution.status === "native"
+        || (endResolution.status === "carried" && last.minute !== declaration.end),
+      segments,
+      startEdge: strip(startResolution),
+      endEdge: strip(endResolution),
     };
   });
 }

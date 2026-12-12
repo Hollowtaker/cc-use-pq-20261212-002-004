@@ -2,6 +2,7 @@ import type { Entry } from "../container/model.js";
 import { type Desk } from "../index/receipt-desk.js";
 import type { Selection } from "../balance/permissions.js";
 import { closeBook } from "../balance/book.js";
+import { deskHasReference, type CarryEdge, type ReviewedEdge } from "../balance/carryover.js";
 
 function label(entry: Entry): string {
   if (entry.kind === "counter") {
@@ -47,11 +48,24 @@ export function investigate(before: Desk, after: Desk, target: Selection) {
   different.sort((a, b) => a.key.localeCompare(b.key, "en"));
   const prior = closeBook(before, target);
   const current = closeBook(after, target);
+  const annotate = (edge: CarryEdge): ReviewedEdge => ({
+    ...edge,
+    previouslyVisible: edge.foreign
+      ? edge.references.every(ref => deskHasReference(before, ref))
+      : null,
+  });
   return {
     target,
     previousState: prior.state,
     currentState: current.state,
     changed: different,
     currentBlockers: current.blockers,
+    carryForward: {
+      edges: current.carryForward.map(annotate),
+      lateArrivals: current.carryForward.filter(edge => edge.foreign).map(annotate),
+      missingEndpoints: current.carryForward
+        .filter(edge => edge.status === "missing" || edge.status === "conflicted")
+        .map(annotate),
+    },
   };
 }
